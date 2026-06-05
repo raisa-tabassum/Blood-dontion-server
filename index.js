@@ -1,28 +1,51 @@
-const express = require('express');
-const cors = require('cors');
+const express = require("express");
+const cors = require("cors");
 const app = express();
 
-require('dotenv').config()
+require("dotenv").config();
 
 const port = process.env.PORT || 3000;
+
+// ServiceAccount
+const admin = require("firebase-admin");
+
+// const serviceAccount = require("./blood-donation-app-firebase-adminsdk.json");
+// const serviceAccount = require("path/to/serviceAccountKey.json");
+
+const decoded = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
+  "utf8",
+);
+const serviceAccount = JSON.parse(decoded);
+
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+});
 
 // middleware
 app.use(express.json());
 app.use(cors());
 
-// const serviceAccount = require("./firebase-admin-key.json");
+const verifyFBToken = async (req, res, next) => {
+  const token = req.headers.authorization;
 
+  if (!token) {
+    return res.status(401).send({ message: "unauthorized access" });
+  }
 
-// const fs = require('fs');
-// const key = fs.readFileSync('./firebase-admin-service-key.json', 'utf8')
-// const base64 = Buffer.from(key).toString('base64')
-// console.log(base64)
+  try {
+    const idToken = token.split(" ")[1];
 
-// const decoded = Buffer.from(process.env.JWT_SECRET, 'base64').toString('utf8')
-// const serviceAccount = JSON.parse(decoded);
+    const decoded = await admin.auth().verifyIdToken(idToken);
 
+    req.decoded_email = decoded.email;
 
-const { MongoClient, ServerApiVersion } = require('mongodb');
+    next();
+  } catch (err) {
+    return res.status(401).send({ message: "unauthorized access" });
+  }
+};
+
+const { MongoClient, ServerApiVersion } = require("mongodb");
 const uri = `mongodb://${process.env.DB_USER}:${process.env.DB_PASS}@ac-h9xr8sg-shard-00-00.wsasknz.mongodb.net:27017,ac-h9xr8sg-shard-00-01.wsasknz.mongodb.net:27017,ac-h9xr8sg-shard-00-02.wsasknz.mongodb.net:27017/?ssl=true&replicaSet=atlas-jjlin3-shard-0&authSource=admin&appName=Cluster0`;
 // const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.wsasknz.mongodb.net/?appName=Cluster0`;
 
@@ -32,31 +55,92 @@ const client = new MongoClient(uri, {
     version: ServerApiVersion.v1,
     strict: true,
     deprecationErrors: true,
-  }
+  },
 });
 
 async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
     await client.connect();
+    // **comment before vercel deploy**
+    console.log("Successfully connected to MongoDB!");
 
+    const db = client.db("blood_donation_db");
+    const usersCollection = db.collection("users");
+    const donationRequestsCollection = db.collection("donationRequests");
+    const fundingsCollection = db.collection("fundings");
 
+    // users
+    // call after register page submit
+    app.post("/users", async (req, res) => {
+      const user = req.body;
+      const existingUser = await usersCollection.findOne({
+        email: user.email,
+      });
+      if (existingUser) {
+        return res.send({
+          message: "user already exists",
+        });
+      }
+      user.role = "donor";
+      user.status = "active";
+      user.createdAt = new Date();
+      const result = await usersCollection.insertOne(user);
+      res.send(result);
+    });
 
+    // Admin All Users page
+    app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
+      const status = req.query.status;
+      const query = {};
+      if (status) {
+        query.status = status;
+      }
+      const result = await usersCollection.find(query).toArray();
+      res.send(result);
+    });
+
+    // profile page
+    app.get("/users/:email", async (req, res) => {
+      const email = req.params.email;
+      const result = await usersCollection.findOne({
+        email,
+      });
+      res.send(result);
+    });
+
+    // profile Update Button
+    app.patch("/users/:id", async (req, res) => {
+      const id = req.params.id;
+      const data = req.body;
+      const query = {
+        _id: new ObjectId(id),
+      };
+      const updatedDoc = {
+        $set: {
+          name: data.name,
+          avatar: data.avatar,
+          bloodGroup: data.bloodGroup,
+          district: data.district,
+          upazila: data.upazila,
+        },
+      };
+      const result = await usersCollection.updateOne(query, updatedDoc);
+      res.send(result);
+    });
 
     // Send a ping to confirm a successful connection
-//     await client.db("admin").command({ ping: 1 });
-//     console.log("Pinged your deployment. You successfully connected to MongoDB!");
-//   }
-   finally {
+    //     await client.db("admin").command({ ping: 1 });
+    //     console.log("Pinged your deployment. You successfully connected to MongoDB!");
+  } finally {
     // Ensures that the client will close when you finish/error
-    await client.close();
+    // await client.close();
   }
 }
 run().catch(console.dir);
 
-
-app.get('/', (req, res) => {
-  res.send('Blood Donation Server Running');
+app.get("/", (req, res) => {
+  res.send("Blood Donation Server Running");
 });
 
 app.listen(port, () => {
