@@ -10,11 +10,9 @@ const port = process.env.PORT || 3000;
 const admin = require("firebase-admin");
 
 // const serviceAccount = require("./blood-donation-app-firebase-adminsdk.json");
-// const serviceAccount = require("path/to/serviceAccountKey.json");
+// const serviceAccount = require("./firebase-admin-key.json");
 
-const decoded = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
-  "utf8",
-);
+const decoded = Buffer.from(process.env.FB_SERVICE_KEY, 'base64').toString('utf8')
 const serviceAccount = JSON.parse(decoded);
 
 admin.initializeApp({
@@ -45,7 +43,7 @@ const verifyFBToken = async (req, res, next) => {
   }
 };
 
-const { MongoClient, ServerApiVersion } = require("mongodb");
+const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const uri = `mongodb://${process.env.DB_USER}:${process.env.DB_PASS}@ac-h9xr8sg-shard-00-00.wsasknz.mongodb.net:27017,ac-h9xr8sg-shard-00-01.wsasknz.mongodb.net:27017,ac-h9xr8sg-shard-00-02.wsasknz.mongodb.net:27017/?ssl=true&replicaSet=atlas-jjlin3-shard-0&authSource=admin&appName=Cluster0`;
 // const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.wsasknz.mongodb.net/?appName=Cluster0`;
 
@@ -70,6 +68,17 @@ async function run() {
     const donationRequestsCollection = db.collection("donationRequests");
     const fundingsCollection = db.collection("fundings");
 
+    // middle admin before allowing admin activity
+    const verifyAdmin = async (req, res, next) => {
+      const email = req.decoded_email;
+      const query = { email };
+      const user = await usersCollection.findOne(query);
+      if (!user || user.role !== "admin") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
+      next();
+    };
+
     // users
     // call after register page submit
     app.post("/users", async (req, res) => {
@@ -90,7 +99,7 @@ async function run() {
     });
 
     // Admin All Users page
-    app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
+    app.get("/users", verifyFBToken, async (req, res) => {
       const status = req.query.status;
       const query = {};
       if (status) {
@@ -128,6 +137,8 @@ async function run() {
       const result = await usersCollection.updateOne(query, updatedDoc);
       res.send(result);
     });
+
+    
 
     // Send a ping to confirm a successful connection
     //     await client.db("admin").command({ ping: 1 });
