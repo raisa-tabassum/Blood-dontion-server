@@ -81,8 +81,18 @@ async function run() {
       next();
     };
 
-    // users
-    // call after register page submit
+    const verifyActiveUser = async (req, res, next) => {
+      const email = req.decoded_email;
+      const user = await usersCollection.findOne({ email });
+      if (user.status === "blocked") {
+        return res.status(403).send({
+          message: "blocked user",
+        });
+      }
+      next();
+    };
+
+    // All Users
     app.post("/users", async (req, res) => {
       const user = req.body;
       const existingUser = await usersCollection.findOne({
@@ -112,7 +122,7 @@ async function run() {
     });
 
     // profile page
-    app.get("/users/:email", async (req, res) => {
+    app.get("/users/:email", verifyFBToken, async (req, res) => {
       const email = req.params.email;
       const result = await usersCollection.findOne({
         email,
@@ -182,8 +192,162 @@ async function run() {
       const email = req.params.email;
       const query = { email };
       const user = await usersCollection.findOne(query);
-      res.send({ role: user?.role || "user" });
+      res.send({ role: user?.role });
     });
+
+    // Create Donation Requests
+    app.post(
+      "/donation-requests",
+      verifyFBToken,
+      verifyActiveUser,
+      async (req, res) => {
+        const request = req.body;
+
+        request.requesterEmail = req.decoded_email;
+        request.requestStatus = "pending";
+        request.createdAt = new Date();
+
+        const result = await donationRequestsCollection.insertOne(request);
+        res.send(result);
+      },
+    );
+
+    // My Donation Requests
+    app.get(
+      "/my-donation-requests",
+      verifyFBToken,
+      verifyActiveUser,
+      async (req, res) => {
+        const email = req.decoded_email;
+        const status = req.query.status;
+        const query = {
+          requesterEmail: email,
+        };
+        if (status && status !== "all") {
+          query.requestStatus = status;
+        }
+        const result = await donationRequestsCollection
+          .find(query)
+          .sort({ createdAt: -1 })
+          .toArray();
+        res.send(result);
+      },
+    );
+
+    // Donation Requests
+    app.get("/donation-requests", async (req, res) => {
+      const result = await donationRequestsCollection
+        .find({ requestStatus: "pending" })
+        .sort({ createdAt: -1 })
+        .toArray();
+
+      res.send(result);
+    });
+
+    app.get("/donation-requests/:id", async (req, res) => {
+      const id = req.params.id;
+
+      const result = await donationRequestsCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      res.send(result);
+    });
+
+    // update(edit) donation request
+    app.patch(
+      "/donation-requests/:id",
+      verifyFBToken,
+      verifyActiveUser,
+      async (req, res) => {
+        const id = req.params.id;
+        const data = req.body;
+
+        const result = await donationRequestsCollection.updateOne(
+          {
+            _id: new ObjectId(id),
+            requesterEmail: req.decoded_email,
+          },
+          {
+            $set: {
+              recipientName: data.recipientName,
+              district: data.district,
+              upazila: data.upazila,
+              hospitalName: data.hospitalName,
+              fullAddress: data.fullAddress,
+              bloodGroup: data.bloodGroup,
+              donationDate: data.donationDate,
+              donationTime: data.donationTime,
+              requestMessage: data.requestMessage,
+            },
+          },
+        );
+
+        res.send(result);
+      },
+    );
+
+    // delete
+    app.delete("/donation-requests/:id", verifyFBToken, async (req, res) => {
+      const id = req.params.id;
+
+      const result = await donationRequestsCollection.deleteOne({
+        _id: new ObjectId(id),
+      });
+      res.send(result);
+    });
+
+    // status Update
+    app.patch(
+      "/donation-requests/status/:id",
+      verifyFBToken,
+      verifyActiveUser,
+      async (req, res) => {
+        const id = req.params.id;
+        const { status } = req.body;
+
+        const result = await donationRequestsCollection.updateOne(
+          {
+            _id: new ObjectId(id),
+            requesterEmail: req.decoded_email,
+          },
+          {
+            $set: {
+              requestStatus: status,
+            },
+          },
+        );
+        res.send(result);
+      },
+    );
+
+    // donate
+    app.patch(
+      "/donation-requests/donate/:id",
+      verifyFBToken,
+      verifyActiveUser,
+      async (req, res) => {
+        const id = req.params.id;
+        const email = req.decoded_email;
+        const donor = await usersCollection.findOne({
+          email,
+        });
+
+        const result = await donationRequestsCollection.updateOne(
+          {
+            _id: new ObjectId(id),
+            requestStatus: "pending",
+          },
+          {
+            $set: {
+              requestStatus: "inprogress",
+              donorName: donor.name,
+              donorEmail: donor.email,
+            },
+          },
+        );
+        res.send(result);
+      },
+    );
 
     // Send a ping to confirm a successful connection
     //     await client.db("admin").command({ ping: 1 });
