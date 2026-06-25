@@ -131,7 +131,7 @@ async function run() {
     });
 
     // profile Update Button
-    app.patch("/users/:id", verifyFBToken,  async (req, res) => {
+    app.patch("/users/:id", verifyFBToken, async (req, res) => {
       const id = req.params.id;
       const data = req.body;
       const query = {
@@ -369,6 +369,29 @@ async function run() {
         res.send(result);
       },
     );
+
+    // Search Donors
+    app.get("/search-donors", async (req, res) => {
+      const { bloodGroup, district, upazila } = req.query;
+
+      const query = {
+        role: "donor",
+        status: "active",
+      };
+
+      if (bloodGroup) {
+        query.bloodGroup = bloodGroup;
+      }
+      if (district) {
+        query.district = district;
+      }
+      if (upazila) {
+        query.upazila = upazila;
+      }
+      
+      const result = await usersCollection.find(query).toArray();
+      res.send(result);
+    });
 
     // Send a ping to confirm a successful connection
     //     await client.db("admin").command({ ping: 1 });
