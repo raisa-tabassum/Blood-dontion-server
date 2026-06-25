@@ -131,7 +131,7 @@ async function run() {
     });
 
     // profile Update Button
-    app.patch("/users/:id", async (req, res) => {
+    app.patch("/users/:id", verifyFBToken,  async (req, res) => {
       const id = req.params.id;
       const data = req.body;
       const query = {
@@ -345,6 +345,27 @@ async function run() {
             },
           },
         );
+        res.send(result);
+      },
+    );
+
+    // All Donation Requests
+    app.get(
+      "/all-donation-requests",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        const status = req.query.status;
+        const query = {};
+
+        if (status && status !== "all") {
+          query.requestStatus = status.toLowerCase();
+        }
+
+        const result = await donationRequestsCollection
+          .find(query)
+          .sort({ createdAt: -1 })
+          .toArray();
         res.send(result);
       },
     );
