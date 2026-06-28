@@ -93,7 +93,7 @@ async function run() {
       next();
     };
 
-    // All Users
+    // Admin All Users page
     app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
       const status = req.query.status;
       const page = parseInt(req.query.page) || 1;
@@ -135,17 +135,6 @@ async function run() {
       user.status = "active";
       user.createdAt = new Date();
       const result = await usersCollection.insertOne(user);
-      res.send(result);
-    });
-
-    // Admin All Users page
-    app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
-      const status = req.query.status;
-      const query = {};
-      if (status) {
-        query.status = status;
-      }
-      const result = await usersCollection.find(query).toArray();
       res.send(result);
     });
 
@@ -545,6 +534,18 @@ async function run() {
 
     // Stats api
     app.get("/admin-stats", verifyFBToken, async (req, res) => {
+      const pending = await donationRequestsCollection.countDocuments({
+        requestStatus: "pending",
+      });
+      const inprogress = await donationRequestsCollection.countDocuments({
+        requestStatus: "inprogress",
+      });
+      const done = await donationRequestsCollection.countDocuments({
+        requestStatus: "done",
+      });
+      const canceled = await donationRequestsCollection.countDocuments({
+        requestStatus: "canceled",
+      });
       const totalDonors = await usersCollection.countDocuments({
         role: "donor",
       });
@@ -552,13 +553,18 @@ async function run() {
       const totalRequests = await donationRequestsCollection.countDocuments();
 
       const funds = await fundingsCollection.find().toArray();
-
       const totalFunding = funds.reduce((sum, fund) => sum + fund.amount, 0);
 
       res.send({
         totalDonors,
         totalRequests,
         totalFunding,
+        statusStats: {
+          pending,
+          inprogress,
+          done,
+          canceled,
+        },
       });
     });
 
