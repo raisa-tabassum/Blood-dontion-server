@@ -3,6 +3,7 @@ const cors = require("cors");
 const app = express();
 
 require("dotenv").config();
+const stripe = require("stripe")(process.env.STRIPE_SECRET);
 
 const port = process.env.PORT || 3000;
 
@@ -93,21 +94,30 @@ async function run() {
     };
 
     // All Users
-    app.post("/users", async (req, res) => {
-      const user = req.body;
-      const existingUser = await usersCollection.findOne({
-        email: user.email,
-      });
-      if (existingUser) {
-        return res.send({
-          message: "user already exists",
-        });
+    app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
+      const status = req.query.status;
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 6;
+      const skip = (page - 1) * limit;
+
+      const query = {};
+
+      if (status) {
+        query.status = status;
       }
-      user.role = "donor";
-      user.status = "active";
-      user.createdAt = new Date();
-      const result = await usersCollection.insertOne(user);
-      res.send(result);
+
+      const total = await usersCollection.countDocuments(query);
+
+      const users = await usersCollection
+        .find(query)
+        .skip(skip)
+        .limit(limit)
+        .toArray();
+
+      res.send({
+        users,
+        totalPages: Math.ceil(total / limit),
+      });
     });
 
     // Admin All Users page
@@ -220,28 +230,54 @@ async function run() {
       async (req, res) => {
         const email = req.decoded_email;
         const status = req.query.status;
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 6;
+        const skip = (page - 1) * limit;
+
         const query = {
           requesterEmail: email,
         };
+
         if (status && status !== "all") {
           query.requestStatus = status;
         }
-        const result = await donationRequestsCollection
+
+        const total = await donationRequestsCollection.countDocuments(query);
+
+        const requests = await donationRequestsCollection
           .find(query)
           .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
           .toArray();
-        res.send(result);
+
+        res.send({
+          requests,
+          totalPages: Math.ceil(total / limit),
+        });
       },
     );
 
     // Donation Requests
     app.get("/donation-requests", async (req, res) => {
-      const result = await donationRequestsCollection
-        .find({ requestStatus: "pending" })
-        .sort({ createdAt: -1 })
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 6;
+      const skip = (page - 1) * limit;
+
+      const query = { requestStatus: "pending" };
+
+      const total = await donationRequestsCollection.countDocuments(query);
+
+      const requests = await donationRequestsCollection
+        .find(query)
+        .skip(skip)
+        .limit(limit)
         .toArray();
 
-      res.send(result);
+      res.send({
+        requests,
+        totalPages: Math.ceil(total / limit),
+      });
     });
 
     app.get("/donation-requests/:id", async (req, res) => {
@@ -292,6 +328,7 @@ async function run() {
 
       const result = await donationRequestsCollection.deleteOne({
         _id: new ObjectId(id),
+        requesterEmail: req.decoded_email,
       });
       res.send(result);
     });
@@ -350,25 +387,32 @@ async function run() {
     );
 
     // All Donation Requests
-    app.get(
-      "/all-donation-requests",
-      verifyFBToken,
-      verifyAdmin,
-      async (req, res) => {
-        const status = req.query.status;
-        const query = {};
+    app.get("/all-blood-donation-request", verifyFBToken, async (req, res) => {
+      const status = req.query.status;
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 6;
+      const skip = (page - 1) * limit;
 
-        if (status && status !== "all") {
-          query.requestStatus = status.toLowerCase();
-        }
+      const query = {};
 
-        const result = await donationRequestsCollection
-          .find(query)
-          .sort({ createdAt: -1 })
-          .toArray();
-        res.send(result);
-      },
-    );
+      if (status && status !== "all") {
+        query.requestStatus = status.toLowerCase();
+      }
+
+      const total = await donationRequestsCollection.countDocuments(query);
+
+      const requests = await donationRequestsCollection
+        .find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray();
+
+      res.send({
+        requests,
+        totalPages: Math.ceil(total / limit),
+      });
+    });
 
     // Search Donors
     app.get("/search-donors", async (req, res) => {
@@ -388,9 +432,97 @@ async function run() {
       if (upazila) {
         query.upazila = upazila;
       }
-      
+
       const result = await usersCollection.find(query).toArray();
       res.send(result);
+    });
+
+    // funding related apis
+    app.post("/funding-checkout-session", verifyFBToken, async (req, res) => {
+      const { amount, donorName } = req.body;
+
+      const session = await stripe.checkout.sessions.create({
+        line_items: [
+          {
+            price_data: {
+              currency: "bdt",
+              unit_amount: amount * 100,
+              product_data: {
+                name: `Blood Donation Fund by ${donorName}`,
+              },
+            },
+            quantity: 1,
+          },
+        ],
+        mode: "payment",
+        customer_email: req.decoded_email,
+
+        metadata: {
+          donorName,
+          amount: amount.toString(),
+        },
+
+        success_url: `${process.env.SITE_DOMAIN}/dashboard/funding-success?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${process.env.SITE_DOMAIN}/dashboard/funding`,
+      });
+
+      res.send({ url: session.url });
+    });
+
+    // Funding Success
+    app.patch("/funding-success", verifyFBToken, async (req, res) => {
+      const sessionId = req.query.session_id;
+
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+      const transactionId = session.payment_intent;
+
+      const alreadyExists = await fundingsCollection.findOne({ transactionId });
+
+      if (alreadyExists) {
+        return res.send({
+          message: "already exists",
+        });
+      }
+
+      if (session.payment_status === "paid") {
+        const funding = {
+          amount: session.amount_total / 100,
+          donorName: session.metadata.donorName,
+          donorEmail: session.customer_email,
+          fundedAt: new Date(),
+          transactionId,
+        };
+
+        const result = await fundingsCollection.insertOne(funding);
+
+        return res.send({
+          success: true,
+          funding: result,
+        });
+      }
+      res.send({ success: false });
+    });
+
+    // Get All Fundings
+    app.get("/fundings", verifyFBToken, async (req, res) => {
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 6;
+      const skip = (page - 1) * limit;
+
+      const total = await fundingsCollection.countDocuments();
+
+      const funds = await fundingsCollection
+        .find()
+        .sort({ fundedAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray();
+
+      res.send({
+        funds,
+        totalPages: Math.ceil(total / limit),
+      });
     });
 
     // Send a ping to confirm a successful connection
