@@ -120,6 +120,24 @@ async function run() {
       });
     });
 
+    // All Users
+    app.post("/users", async (req, res) => {
+      const user = req.body;
+      const existingUser = await usersCollection.findOne({
+        email: user.email,
+      });
+      if (existingUser) {
+        return res.send({
+          message: "user already exists",
+        });
+      }
+      user.role = "donor";
+      user.status = "active";
+      user.createdAt = new Date();
+      const result = await usersCollection.insertOne(user);
+      res.send(result);
+    });
+
     // Admin All Users page
     app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
       const status = req.query.status;
@@ -522,6 +540,25 @@ async function run() {
       res.send({
         funds,
         totalPages: Math.ceil(total / limit),
+      });
+    });
+
+    // Stats api
+    app.get("/admin-stats", verifyFBToken, async (req, res) => {
+      const totalDonors = await usersCollection.countDocuments({
+        role: "donor",
+      });
+
+      const totalRequests = await donationRequestsCollection.countDocuments();
+
+      const funds = await fundingsCollection.find().toArray();
+
+      const totalFunding = funds.reduce((sum, fund) => sum + fund.amount, 0);
+
+      res.send({
+        totalDonors,
+        totalRequests,
+        totalFunding,
       });
     });
 
